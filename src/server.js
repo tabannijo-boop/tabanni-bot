@@ -69,18 +69,22 @@ function protectPhoneNumbers(text) {
 
 // Sends a (possibly long) reply to Instagram as one or more messages, and
 // marks every chunk's message ID so the bot recognizes its own echoes.
+// Returns true only if EVERY chunk was sent successfully, false otherwise.
 async function sendInstagramReply(senderId, text) {
   text = protectPhoneNumbers(text);
   const chunks = splitForInstagram(text);
+  let allOk = true;
   for (const chunk of chunks) {
     // Noted BEFORE sending as well as after: Instagram can echo the message
     // back before our send call has even returned, and that echo must never
     // be mistaken for a team member typing.
     await markBotSend(senderId);
     const sendResult = await sendInstagramMessage(senderId, chunk);
+    if (!sendResult?.ok) allOk = false;
     await markBotMessageId(sendResult?.messageId);
     await markBotSend(senderId);
   }
+  return allOk;
 }
 
 // --- The welcome message ------------------------------------------------------
@@ -135,10 +139,11 @@ async function sendWelcomeIfFirstContact(senderId, firstText) {
   if (process.env.SEND_WELCOME_MESSAGE === 'false') return;
   if (await isPaused(senderId)) return;
   if (!(await claimWelcome(senderId))) return;
+  let ok = true;
   for (const text of welcomeMessagesFor(firstText)) {
-    await sendInstagramReply(senderId, text);
+    ok = (await sendInstagramReply(senderId, text)) && ok;
   }
-  console.log(`👋 Sent the welcome message to ${senderId}.`);
+  console.log(ok ? `👋 Sent the welcome message to ${senderId}.` : `⚠️ Welcome message to ${senderId} FAILED to send.`);
 }
 
 // --- The Floki reply ------------------------------------------------------------

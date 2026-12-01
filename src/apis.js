@@ -1,5 +1,14 @@
 const { SYSTEM_PROMPT } = require('./knowledge');
 
+// Which Claude model answers the DMs. Set CLAUDE_MODEL in Render (Environment tab)
+// to switch models without touching the code, for example:
+//   claude-haiku-4-5   (the old default)
+//   claude-haiku-5-5
+//   claude-sonnet-5-5
+// If CLAUDE_MODEL is not set, the old default below is used.
+const DEFAULT_CLAUDE_MODEL = 'claude-haiku-4-5';
+const claudeModel = () => (process.env.CLAUDE_MODEL || '').trim() || DEFAULT_CLAUDE_MODEL;
+
 // --- Telegram send queue -----------------------------------------------
 // Multiple Instagram conversations can trigger Telegram sends around the
 // same moment (e.g. two intakes finishing seconds apart). server.js wraps
@@ -16,6 +25,18 @@ function queueTelegramCall(fn) {
   const run = telegramQueue.then(fn, fn); // run fn regardless of the previous call's outcome
   telegramQueue = run.catch(() => {}); // keep the chain alive even if one call fails
   return run;
+}
+
+// --- Expired Instagram token alert ---------------------------------------
+// When the Instagram access token expires or is invalid, every send fails with
+// a 401 / error code 190 and nobody notices. This tells the team on Telegram,
+// at most once an hour, so it is never silent again.
+let lastTokenAlertAt = 0;
+async function alertIfTokenProblem(status, errBody) {
+  if (status !== 401 && !String(errBody).includes('"code":190')) return;
+  if (Date.now() - lastTokenAlertAt < 60 * 60 * 1000) return; // at most once an hour
+  lastTokenAlertAt = Date.now();
+  await sendTelegramNotification('🔑 The Instagram access token has expired or is invalid. The bot cannot send replies right now. Generate a new token in the Meta developer dashboard and update PAGE_ACCESS_TOKEN in Render.');
 }
 
 // Sends a text reply to a user on Instagram via the Graph API.
@@ -39,6 +60,7 @@ async function sendInstagramMessage(recipientId, text) {
   if (!res.ok) {
     const errBody = await res.text();
     console.error('Instagram send failed:', res.status, errBody);
+    await alertIfTokenProblem(res.status, errBody);
     return { ok: false, messageId: null };
   }
   const data = await res.json();
@@ -58,7 +80,7 @@ async function getClaudeReply(history, extraSystemNote = '') {
       'anthropic-version': '2023-06-01',
     },
     body: JSON.stringify({
-      model: 'claude-haiku-4-5',
+      model: claudeModel(),
       // Raised from 500: a reply can now combine the opening/disclosure
       // message with a full substantive answer in the same turn (e.g. a
       // first-ever message that already contains a real question, or the
@@ -92,9 +114,9 @@ async function getClaudeReply(history, extraSystemNote = '') {
     const cacheRead = usage.cache_read_input_tokens || 0;
     const cacheWrite = usage.cache_creation_input_tokens || 0;
     if (cacheRead > 0) {
-      console.log(`💰 Prompt cache HIT — reused ${cacheRead} cached tokens (cheap).`);
+      console.log(`💰 Prompt cache HIT (${claudeModel()}) — reused ${cacheRead} cached tokens (cheap).`);
     } else if (cacheWrite > 0) {
-      console.log(`📝 Prompt cache MISS — wrote ${cacheWrite} tokens to cache for next time.`);
+      console.log(`📝 Prompt cache MISS (${claudeModel()}) — wrote ${cacheWrite} tokens to cache for next time.`);
     }
   }
 

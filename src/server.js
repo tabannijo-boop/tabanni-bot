@@ -613,6 +613,31 @@ function quotesPriceOrArranges(text) {
 const COST_HANDOFF_EN = 'Of course. I will get someone from the team to reply to you about this as soon as possible.';
 const COST_HANDOFF_AR = 'أكيد. رح أخلي حد من الفريق يرد عليكم بخصوص هاد الموضوع بأسرع وقت.';
 
+// --- No medical advice ------------------------------------------------------------
+// The bot is not a vet. A reply that gives advice about stimulating an animal to
+// urinate, about urine or stool, or that uses the vulgar word below, is rewritten
+// once, and if it STILL does, the person gets a fixed short message and the
+// conversation goes to the volunteers. This only catches the known patterns; any
+// other kind of medical advice depends on the MEDICAL ADVICE rule in knowledge.js.
+const AR_NOT_LETTER_BEFORE = '(?<![\\u0621-\\u0652])';
+const AR_NOT_LETTER_AFTER = '(?![\\u0621-\\u0652])';
+const MEDICAL_ADVICE_PATTERNS = [
+  /\bstimulat(?:e|es|ed|ing|ion)\b/i,
+  /\b(?:urinat\w*|pee|peeing|pooping|stool)\b/i,
+  // The vulgar word and its forms (a short prefix such as ب or ت, and a few suffix letters), but not "شخص" (person)
+  new RegExp(AR_NOT_LETTER_BEFORE + '[وفبلكتينأ]{0,2}شخ(?!ص)[\\u0621-\\u0652]{0,3}' + AR_NOT_LETTER_AFTER),
+  // Stimulating (any form of تحفيز / حفز)
+  new RegExp(AR_NOT_LETTER_BEFORE + '(?:ال)?(?:تحفيز|تحفز|حفز)[\\u0621-\\u0652]*'),
+  // Urine and stool
+  new RegExp(AR_NOT_LETTER_BEFORE + '(?:ال)?(?:تبول|يتبول|بول|براز|تبرز)' + AR_NOT_LETTER_AFTER),
+];
+function givesMedicalAdvice(text) {
+  const t = String(text || '');
+  return MEDICAL_ADVICE_PATTERNS.some((p) => p.test(t));
+}
+const MEDICAL_HANDOFF_EN = 'I am not able to advise on medical matters, so I will get a volunteer from the team to reply to you as soon as possible.';
+const MEDICAL_HANDOFF_AR = 'ما بقدر أعطي نصائح طبية، ولهيك رح أخلي حد من المتطوعين يرد عليكم بأسرع وقت.';
+
 // --- Claude never closes an intake by itself ------------------------------------------
 // When everything has been collected, Claude outputs the [[INTAKE]] block and the system
 // sends the closing message and alerts the team. If Claude instead writes its own closing
@@ -638,7 +663,8 @@ function closesWithoutIntake(rawReply, outgoing) {
 //   - the reply promises that the team will call someone, or
 //   - the reply uses wording that is never used in Arabic (see findArabicWordingProblems), or
 //   - the reply quotes a price or arranges something (see quotesPriceOrArranges). If the
-//     retry still does, the person gets a short fixed message and the team takes over.
+//     retry still does, the person gets a short fixed message and the team takes over, or
+//   - the reply gives medical advice (see givesMedicalAdvice), handled the same way.
 //
 // baseNote (optional): extra context included in EVERY call for this turn,
 // not just a retry. (Currently unused: the opening message is now sent by
@@ -656,8 +682,9 @@ async function getVerifiedClaudeReply(history, baseNote = '') {
   const pricedOrArranged = quotesPriceOrArranges(outgoing);
   const calledAPartner = needsPartnerRewrite(outgoing);
   const closedAlone = closesWithoutIntake(reply, outgoing);
+  const gaveMedical = givesMedicalAdvice(outgoing);
 
-  if (!wrongLanguage && !callPromised && wordingProblems.length === 0 && !pricedOrArranged && !calledAPartner && !closedAlone) return reply;
+  if (!wrongLanguage && !callPromised && wordingProblems.length === 0 && !pricedOrArranged && !calledAPartner && !closedAlone && !gaveMedical) return reply;
 
   const languageNames = { ar: 'Arabic', en: 'English' };
   const notes = [];
@@ -684,6 +711,10 @@ async function getVerifiedClaudeReply(history, baseNote = '') {
   if (closedAlone) {
     console.log('⚠️ The reply closed an intake by itself, without the intake block — retrying once.');
     notes.push('CRITICAL CORRECTION: your previous reply closed the conversation yourself (for example "we have all the information we need" or "the team will post about ...") without the [[INTAKE]] block. You must never do that. If every detail has been provided (including at least one photo), output the [[INTAKE]] block and nothing else after it. Otherwise ask for just the one thing that is still missing and say nothing about the team posting. Rewrite your ENTIRE reply in the same language as before.');
+  }
+  if (gaveMedical) {
+    console.log('⚠️ The reply gave medical advice — retrying once.');
+    notes.push('CRITICAL CORRECTION: your previous reply gave medical or health-care advice (for example about stimulating an animal to urinate, or about stool). You must NEVER do that, and you must never use vulgar words. Do not answer the medical question and do not ask follow-up medical questions. Reply only with a short warm message saying that you are not able to advise on medical matters and that a volunteer from the team will reply as soon as possible, and start your reply with the exact marker [[HANDOFF]]. Keep it in the same language as before.');
   }
   const combinedNote = [baseNote, ...notes].filter(Boolean).join('\n\n');
   const retryReply = await getClaudeReply(history, combinedNote);
@@ -716,6 +747,13 @@ async function getVerifiedClaudeReply(history, baseNote = '') {
       return '[[HANDOFF]]' + (expectedLang === 'en' ? COST_HANDOFF_EN : COST_HANDOFF_AR);
     }
     console.log('✅ The price or arrangement was removed on retry.');
+  }
+  if (gaveMedical) {
+    if (givesMedicalAdvice(retryOutgoing)) {
+      console.log('⚠️ The retry still gave medical advice — sending the fixed handoff message to the volunteers instead.');
+      return '[[HANDOFF]]' + (expectedLang === 'en' ? MEDICAL_HANDOFF_EN : MEDICAL_HANDOFF_AR);
+    }
+    console.log('✅ The medical advice was removed on retry.');
   }
   return retryReply;
 }

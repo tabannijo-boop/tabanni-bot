@@ -105,6 +105,8 @@ First Pet, Swefieh: 0797177835
 Petpark (Dr Rakan), Swefieh: 065866557
 Garden Sanctuary Veterinary Hospital: +962 6 412 9077
 
+For emergencies only, please call us at 0770888150.
+
 For lost or found pets: contact @tabanni.jordan.lostandfound
 
 Please note, we are currently in a trial phase while testing this chatbot. If you notice any errors, please know this is part of the trial period. If you would like to report anything about the chatbot, please email info@tabanni.org with the subject CHATBOT error report. Thank you.`;
@@ -117,6 +119,8 @@ const WELCOME_AR = `مرحبًا، شكرًا لتواصلكم مع تبنّي. 
 \u200FFirst Pet، صويفية: 0797177835
 \u200FPetpark (د. ركان)، صويفية: 065866557
 \u200FGarden Sanctuary Veterinary Hospital: +962 6 412 9077
+
+للحالات الطارئة فقط، يرجى الاتصال بنا على الرقم 0770888150
 
 للإبلاغ عن حيوان مفقود أو عثر عليه: @tabanni.jordan.lostandfound
 

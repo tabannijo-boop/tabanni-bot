@@ -628,8 +628,9 @@ const AR_NOT_LETTER_AFTER = '(?![\\u0621-\\u0652])';
 const MEDICAL_ADVICE_PATTERNS = [
   /\bstimulat(?:e|es|ed|ing|ion)\b/i,
   /\b(?:urinat\w*|pee|peeing|pooping|stool)\b/i,
-  // The vulgar word and its forms (a short prefix such as ب or ت, and a few suffix letters), but not "شخص" (person)
-  new RegExp(AR_NOT_LETTER_BEFORE + '[وفبلكتينأ]{0,2}شخ(?!ص)[\\u0621-\\u0652]{0,3}' + AR_NOT_LETTER_AFTER),
+  // The vulgar word and its forms (a short prefix such as ب or ت, and endings such as ي, ه, ة, وا),
+  // but never real words that merely start with the same letters, such as "شخص" and "أشخاص" (person, people)
+  new RegExp(AR_NOT_LETTER_BEFORE + '[وفبلكتينأ]{0,2}شخ\\u0651?(?:[يهة]|وا)?' + AR_NOT_LETTER_AFTER),
   // Stimulating (any form of تحفيز / حفز)
   new RegExp(AR_NOT_LETTER_BEFORE + '(?:ال)?(?:تحفيز|تحفز|حفز)[\\u0621-\\u0652]*'),
   // Urine and stool
@@ -1100,14 +1101,11 @@ async function handleMessagingEvent(event) {
     return;
   }
 
-  // A bare emoji "quick reaction" tapped directly on one of tabanni's
-  // Stories arrives as a message with reply_to.story set, and text that
-  // is just the emoji itself, no real content. This is intentionally
-  // suppressed entirely, no reply, no pause, no Telegram alert, nothing.
-  // A genuine typed reply to a story (someone actually asking a real
-  // question, e.g. "is this dog still available?") also carries
-  // reply_to.story, but has real language content, so it is NOT
-  // suppressed, it flows through to Claude normally like any message.
+  // STORY REPLIES: anyone replying to one of tabanni's Stories is NOT answered
+  // by the bot (no welcome message, no Claude reply, no pause). The team gets
+  // a Telegram alert and answers from the Instagram inbox themselves.
+  // A bare emoji "quick reaction" tapped on a Story (no real content) is
+  // ignored completely: no reply and no alert, so the team is not spammed.
   if (message.reply_to?.story) {
     const hasRealTextContent = !!(message.text && /[A-Za-z\u0600-\u06FF]/.test(message.text));
     const hasRealAttachments = Array.isArray(message.attachments) && message.attachments.length > 0;
@@ -1115,6 +1113,21 @@ async function handleMessagingEvent(event) {
       console.log(`Story reaction (no real content) from ${senderId} — no action taken.`);
       return;
     }
+    console.log(`📖 Story reply from ${senderId} — not answering, alerting the team.`);
+    try {
+      const who = await getDisplayNameFor(senderId);
+      const kinds = (message.attachments || []).map((a) => a.type).filter(Boolean);
+      const shown = (message.text && message.text.trim()) || (kinds.length ? `[sent ${kinds.join(', ')}]` : '');
+      await queueTelegramCall(async () => {
+        await sendTelegramNotification(
+          `📖 Story reply (Karam did NOT reply)\n\nFrom: ${who}\nMessage: "${shown}"\n\nPlease reply from the Instagram inbox.`
+        );
+        await sendTelegramSpacer();
+      });
+    } catch (err) {
+      console.error('Story reply alert failed:', err);
+    }
+    return;
   }
 
   // A real message from a person: welcome them first, if this is their first
